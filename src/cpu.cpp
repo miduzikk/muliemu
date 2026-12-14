@@ -1,8 +1,7 @@
 #include "cpu.hpp"
 #include <cstdlib>
-
-#include <cstdlib>
 #include <cstring>
+#include <ctime>
 
 #include "bus.hpp"
 
@@ -285,6 +284,43 @@ void Cpu::step() {
   if (hle_enabled && thumb() && fetch_pc == 0x000114A8u) {
     bus_.ring_buzzer(static_cast<int>(r_[0]), static_cast<int>(r_[1]),
                      static_cast<int>(r_[2]));
+  }
+  // RTC: the firmware reads an external battery-backed RTC through the device
+  // context at 0x42050.  0x2A79C reads 8 BCD bytes (control, sec, min, hour,
+  // weekday, day, month, year), 0x2A772 reads a 1-byte status register.
+  // With no RTC part attached those transfers return zeros, so getrtc printed
+  // 00/00/00.  Serve host local time instead.
+  if (hle_enabled && thumb() && r_[0] == 0x00042050u) {
+    auto rtc_return = [&](uint32_t value) {
+      r_[0] = value;
+      uint32_t target = r_[14];
+      if (target & 1) cpsr_ |= FLAG_T; else cpsr_ &= ~FLAG_T;
+      r_[15] = target & ~1u;
+      branched_ = true;
+    };
+    auto bcd = [](int v) { return static_cast<uint8_t>(((v / 10) << 4) | (v % 10)); };
+    if (fetch_pc == 0x0002A79Cu) {
+      std::time_t now = std::time(nullptr);
+      std::tm tm{};
+      if (const std::tm* lt = std::localtime(&now)) tm = *lt;
+      uint32_t buf = r_[1];
+      bus_.write8(buf + 0, 0x00);
+      bus_.write8(buf + 1, bcd(tm.tm_sec));
+      bus_.write8(buf + 2, bcd(tm.tm_min));
+      bus_.write8(buf + 3, bcd(tm.tm_hour));
+      bus_.write8(buf + 4, bcd(tm.tm_wday));
+      bus_.write8(buf + 5, bcd(tm.tm_mday));
+      bus_.write8(buf + 6, bcd(tm.tm_mon + 1));
+      bus_.write8(buf + 7, bcd((tm.tm_year + 1900) % 100));
+      rtc_return(0);
+      return;
+    }
+    if (fetch_pc == 0x0002A772u) {
+      // bit5 = clock running / data valid; bits 6-7 must be clear.
+      bus_.write8(r_[1], 0x20);
+      rtc_return(0);
+      return;
+    }
   }
   // High-level emulation of the NVS logical read/write entry points.  The
   // firmware normally resolves these through a log-structured store layered

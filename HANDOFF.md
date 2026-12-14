@@ -87,6 +87,10 @@ work, the shell survives 50+ s of repeated commands, and `--tick-scale 1`
   Verified `VER -> R:..:OK 00000000` and `REV SB -> R:..:OK 00000000 0B8E`.
   In mode 2 SSM skips `system_bringup_create_tasks`, so no power/thermal
   services exist and the `PowerOff State`/`Fatal` path cannot trigger.
+- RTC: `getrtc` is served from host local time.  The firmware reads an external
+  RTC through device context `0x42050`: `0x2A79C` returns 8 BCD bytes
+  (control/sec/min/hour/weekday/day/month/year) and `0x2A772` returns a status
+  byte (bit5 running, bits6-7 clear).  Both are HLE'd in `Cpu::step`.
 - The NVS EEPROM is persistent now: default file `./eeprom.bin` (created on
   first run, loaded later, saved on exit and every 20M instructions).  A forced
   console mode is not written back.  CXR `EEP GET`/`EEP SET` work with
@@ -115,6 +119,17 @@ work, the shell survives 50+ s of repeated commands, and `--tick-scale 1`
   ~90 ms per requested beep, so the log shows ON then OFF.
 - v1.0.0_k1's UILED hardware-driver hooks are stubs, so LED mode writes and the
   pin toggles are logged but the firmware itself rarely animates the LEDs.
+
+## Platform support
+
+- Linux: full build (PTY, raw terminal, PipeWire/PulseAudio/ALSA buzzer).
+- Windows: CMake/MSVC and MinGW/Zig cross builds; `--term`/stdin only (no PTY),
+  buzzer via `Beep()`.  `scripts/build-windows.sh` cross-builds from Linux;
+  `.github/workflows/build.yml` produces Linux and Windows artifacts.
+- Firmware may be passed as `--rom PATH` or as the first positional argument.
+  v1.0.0_k1 is the supported reference.  v1.5.1_k2 and COK-002 v1.1.3_k1 boot
+  the kernel/timer/scheduler but do not reach the shell yet because HLE hooks
+  and task offsets are v1.0.0-specific.
 
 ## What still works / what is still missing
 

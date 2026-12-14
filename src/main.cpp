@@ -14,12 +14,26 @@
 #include <thread>
 #include <vector>
 
+#include <signal.h>
+
+#ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
+#include <conio.h>
+#include <fcntl.h>
+#include <io.h>
+#ifndef STDIN_FILENO
+#define STDIN_FILENO 0
+#endif
+#define popen _popen
+#define pclose _pclose
+#else
 #include <fcntl.h>
 #include <poll.h>
-#include <signal.h>
 #include <sys/stat.h>
 #include <termios.h>
 #include <unistd.h>
+#endif
 
 #include "bus.hpp"
 #include "cpu.hpp"
@@ -90,6 +104,13 @@ void play_buzzer_tone(int count) {
   if (count < 1) count = 1;
   if (count > 32) count = 32;
   std::thread([count]() {
+#ifdef _WIN32
+    for (int i = 0; i < count; ++i) {
+      ::Beep(2048, 95);
+      if (i + 1 < count) ::Sleep(85);
+    }
+    return;
+#endif
     constexpr int sr = 44100;
     constexpr double pi = 3.14159265358979323846;
     constexpr double freq = 2048.0;
@@ -155,7 +176,7 @@ void play_buzzer_tone(int count) {
 
 void usage(const char* argv0) {
   std::fprintf(stderr,
-               "usage: %s [options]\n"
+               "usage: %s [firmware.bin] [options]\n"
                "  --rom PATH          firmware image (default COK-001_v1.0.0_k1.bin)\n"
                "  --eeprom PATH       NVS/EEPROM image (default: ./eeprom.bin, auto-created)\n"
                "  --save-eeprom PATH  write EEPROM to this file instead of the input path\n"
@@ -248,6 +269,9 @@ int main(int argc, char** argv) {
     else if (arg == "-h" || arg == "--help") {
       usage(argv[0]);
       return 0;
+    } else if (!arg.empty() && arg[0] != '-' && rom_path.empty()) {
+      // Convenience: allow `muliemu firmware.bin` as well as --rom.
+      rom_path = arg;
     } else {
       std::fprintf(stderr, "muliemu: unknown option %s\n", arg.c_str());
       usage(argv[0]);
@@ -383,6 +407,7 @@ int main(int argc, char** argv) {
 
   int pty_master = -1;
   std::string pty_slave;
+#ifndef _WIN32
   if (use_pty) {
     pty_master = ::posix_openpt(O_RDWR | O_NOCTTY);
     if (pty_master >= 0 && ::grantpt(pty_master) == 0 &&
@@ -415,6 +440,14 @@ int main(int argc, char** argv) {
       std::fprintf(stderr, "muliemu: UART PTY link:  %s\n",
                    pty_link.c_str());
   }
+#else
+  if (use_pty) {
+    std::fprintf(stderr,
+                 "muliemu: --pty/--pty-link are not available on Windows; "
+                 "use --term\n");
+    use_pty = false;
+  }
+#endif
 
   bool feed_last_cr = false;
   bool feed_swallow_lf = false;
@@ -447,9 +480,11 @@ int main(int argc, char** argv) {
 
   bus.uart_tx = [&](uint8_t byte) {
     std::fputc(byte, stdout);
+#ifndef _WIN32
     if (pty_master >= 0) {
       (void)::write(pty_master, &byte, 1);
     }
+#endif
   };
 
   muliemu::Cpu cpu(bus);
@@ -478,13 +513,16 @@ int main(int argc, char** argv) {
                eeprom_created ? "created" : "loaded", persist_eeprom.c_str(),
                eeprom_mode_byte);
 
+#ifndef _WIN32
   struct termios saved_termios;
+#endif
   bool termios_active = false;
   if (raw_terminal) {
     std::fprintf(stderr,
                  "muliemu: UART terminal ready (press Ctrl-C to exit)\n"
                  "muliemu: note: scopen auth is not fully validated yet; use "
                  "--unlock-shell for privileged commands\n");
+#ifndef _WIN32
     if (::isatty(STDIN_FILENO) &&
         ::tcgetattr(STDIN_FILENO, &saved_termios) == 0) {
       struct termios raw = saved_termios;
@@ -492,10 +530,18 @@ int main(int argc, char** argv) {
       if (::tcsetattr(STDIN_FILENO, TCSANOW, &raw) == 0)
         termios_active = true;
     }
+#else
+    _setmode(_fileno(stdin), _O_BINARY);
+#endif
   }
 
   bool no_irq = std::getenv("MULIEMU_NOIRQ") != nullptr;
   uint8_t stdin_buf[256];
+#ifdef _WIN32
+  (void)pty_master;
+  (void)termios_active;
+  (void)stdin_buf;
+#endif
   uint64_t poll_counter = 0;
   uint64_t last_eeprom_save = 0;
 
@@ -512,6 +558,18 @@ int main(int argc, char** argv) {
       write_eeprom_file(persist_eeprom);
     }
 
+#ifdef _WIN32
+    if (!no_stdin && (poll_counter++ & 0xFF) == 0) {
+      while (_kbhit()) {
+        int ch = _getch();
+        if (ch == 0 || ch == 0xE0) {  // special key prefix
+          if (_kbhit()) _getch();
+          continue;
+        }
+        feed_uart(static_cast<uint8_t>(ch), false);
+      }
+    }
+#else
     if ((poll_counter++ & 0xFF) == 0) {
       struct pollfd fds[2];
       int nfds = 0;
@@ -547,6 +605,7 @@ int main(int argc, char** argv) {
         }
       }
     }
+#endif
 
     if (max_instructions && cpu.icount() >= max_instructions) break;
   }
@@ -613,9 +672,11 @@ int main(int argc, char** argv) {
     }
   }
 
+#ifndef _WIN32
   if (termios_active) ::tcsetattr(STDIN_FILENO, TCSANOW, &saved_termios);
   if (!pty_link.empty()) ::unlink(pty_link.c_str());
   if (pty_master >= 0) ::close(pty_master);
+#endif
 
   write_eeprom_file(persist_eeprom);
 

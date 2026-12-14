@@ -1,3 +1,7 @@
 build/
-smoke.log
+build-*/
+*.exe
+*.bin
 eeprom.bin
+eeprom-*.bin
+smoke.log

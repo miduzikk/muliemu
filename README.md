@@ -32,7 +32,7 @@ Useful options:
 
 | Option | Meaning |
 | --- | --- |
-| `--rom PATH` | firmware image (default: `COK-001_v1.0.0_k1.bin`) |
+| `--rom PATH` / positional | firmware image (default: `COK-001_v1.0.0_k1.bin`) |
 | `--eeprom PATH` | NVS/EEPROM image (default: `./eeprom.bin`, auto-created) |
 | `--save-eeprom PATH` | persist to this file instead of the input path |
 | `--max-instructions N` | stop after N instructions |
@@ -118,6 +118,24 @@ RSX Power          : OFF
 ...
 ```
 
+### Firmware selection and compatibility
+
+The firmware path can be given as `--rom PATH` or as the first positional
+argument:
+
+```sh
+./build/muliemu ../v1.5.1_k2.bin --no-stdin --max-instructions 300000
+./build/muliemu --rom "../COK-002_v1.1.3_k1 (0C16).bin"
+```
+
+Reference `COK-001 v1.0.0_k1` is fully booted: kernel, SSM, CONSOLE and the
+shell/CXR front ends all work.  The provided `v1.5.1_k2` and
+`COK-002 v1.1.3_k1 (0C16)` images boot through the kernel and timer interrupts
+to the scheduler idle loop, but do **not** reach the shell yet: the emulator's
+HLE hooks and task-config offsets are still tied to the v1.0.0 layout.  Making
+other revisions first-class needs a per-image symbol/config map (or fully
+version-agnostic hooks) rather than more hardcoded addresses.
+
 The link exists for the lifetime of the emulator and is removed on exit.  The
 same emulator instance can also be driven from its own terminal (stdin).
 
@@ -148,6 +166,9 @@ usable.
   `ps3_syscon_uart_script.py` (CXRF mode) have been verified with
   `version`/`revision`.
 * `--dump-tcb` shows the kernel state, task states and wait factors.
+* RTC: `getrtc` reads host local time through the emulated battery-backed RTC
+  device and prints date, weekday and time; the tick-to-second "Clock" value is
+  computed by the firmware itself.
 * Front-panel LED modes / output pin and buzzer ring/enable are logged, and the
   buzzer tone is played on the host (PipeWire/PulseAudio/ALSA).
 
@@ -190,6 +211,37 @@ src/cpu.hpp/.cpp    ARM7TDMI interpreter core
 src/bus.hpp/.cpp    memory map, IRQ controller, systick, UART, generic MMIO
 src/main.cpp        machine loop, firmware/EEPROM loading, console plumbing
 ```
+
+## Windows build
+
+The emulator is portable across Linux and Windows.  PTY mode is POSIX-only;
+on Windows use `--term` (or plain stdin/stdout).  Buzzer audio uses `Beep()` on
+Windows and a PipeWire/PulseAudio/ALSA WAV on Linux.
+
+Native Windows build (MSVC or MinGW):
+
+```bat
+cmake -S . -B build -A x64
+cmake --build build --config Release
+build\Release\muliemu.exe --term
+```
+
+Cross-build from Linux with MinGW-w64 or Zig:
+
+```sh
+./scripts/build-windows.sh          # uses mingw-w64 if installed
+ZIG=/path/to/zig ./scripts/build-windows.sh   # or Zig
+```
+
+CI builds both Linux and Windows binaries (see `.github/workflows/build.yml`).
+
+## Legal
+
+`muliemu` is an independent clean-room emulator.  It is not affiliated with or
+endorsed by Sony.  This repository contains **no firmware, keys, bootloader or
+other proprietary binaries**; `*.bin` and local EEPROM images are gitignored.
+You must supply a firmware dump from hardware you legally own.  See `NOTICE`.
+The project is MIT-licensed (`LICENSE`).
 
 ## References
 

@@ -38,6 +38,8 @@ Status legend: `[x]` done, `[~]` in progress, `[ ]` pending.
       writes, and the completion eventflag.
 - [x] Add a high-level logical NVS read/write path over a flat EEPROM image,
       bypassing the firmware's log-structured store for now.
+- [x] RTC: serve `getrtc` from host local time via the RTC device context
+      (8-byte BCD date block + status register).
 - [x] Post the NVS completion event directly from the controller (the IRQ 22
       route still exposes a timing bug).
 - [x] Fix the IRQ/line-editor timing bug so the shell is reliable at the exact
@@ -108,4 +110,9 @@ Status legend: `[x]` done, `[~]` in progress, `[ ]` pending.
 - [x] CI-style smoke test: boot N instructions and assert SSM/TCB state.
 - [x] End-to-end PTY test against the real `ps3_syscon_uart_script.py`
       (CXRF mode, version/revision).
+- [x] Portable build: Linux + Windows (MSVC/MinGW/Zig), Windows cross-build
+      script and GitHub Actions for both platforms.
+- [x] Firmware selection via `--rom` or positional argument.
+- [ ] Add per-firmware symbol/config maps so newer images (v1.5.1_k2,
+      COK-002 v1.1.3_k1) reach the shell instead of only the kernel idle loop.
 - [ ] Keep this TODO updated as each milestone lands.

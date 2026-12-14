@@ -1,0 +1,14 @@
+muliemu is an independent, clean-room emulator of the PS3 "Mullion" syscon
+(CXR713F / CXR713120).  It is not affiliated with, endorsed by, or sponsored
+by Sony Interactive Entertainment, Sony Corporation, or any of their
+subsidiaries.
+
+This repository contains only emulator source code.  It does NOT ship,
+embed, or link any Sony firmware, bootloader, BIOS, keys, or other proprietary
+binaries.  To run it you must supply your own firmware dump obtained from
+hardware you legally own.  Firmware image files (*.bin) and local EEPROM
+images are excluded by .gitignore and must never be committed.
+
+"PlayStation", "PS3", and related marks are trademarks of Sony Interactive
+Entertainment.  They are used here only for descriptive/interoperability
+purposes under nominative fair use.

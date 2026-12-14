@@ -1,0 +1,35 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build -j
+      - name: Smoke test
+        run: ./scripts/smoke.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: muliemu-linux-x86_64
+          path: build/muliemu
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -A x64 -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build --config Release -j
+      - uses: actions/upload-artifact@v4
+        with:
+          name: muliemu-windows-x86_64
+          path: build/Release/muliemu.exe
