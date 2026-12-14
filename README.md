@@ -1,9 +1,5 @@
 # muliemu — a Mullion (PS3 syscon) emulator
 
-> [!IMPORTANT]
-> Current build is regressed: the interactive shell is stalled by a kernel
-> wait/timeout bug. Read `HANDOFF.md` first before continuing development.
-
 `muliemu` is a from-scratch C++ emulator for the PlayStation 3 **Mullion**
 syscon (CXR713F / CXR713120-201GB), the ARM7TDMI companion chip that brings a
 fat PS3 to life.  It boots the real reference firmware
@@ -89,10 +85,10 @@ RSX Power          : OFF
 The link exists for the lifetime of the emulator and is removed on exit.  The
 same emulator instance can also be driven from its own terminal (stdin).
 
-The default tick scale is 8.  At the exact 2 ms tick cadence a remaining
-IRQ/timing bug in the line editor can drop input bytes; scale 8 keeps the shell
-reliable while still advancing RTOS time.  Use `--tick-scale 1` if you want to
-investigate that bug.
+The default tick scale is 8.  The exact 2 ms tick cadence
+(`--tick-scale 1`) now also works: the IRQ return-link bug that used to drop
+input bytes and corrupt task stacks has been fixed, so either cadence is
+usable.
 
 ## What works
 
@@ -129,19 +125,18 @@ lets the shell use the same NVS offsets the old simulator documented.
 so authenticated commands can be exercised without implementing `scopen`.  This
 is a development aid, not a faithful security model.
 
-Because no Cell/AV hardware is attached, some syscon services eventually time
-out and request a syscon reset (roughly every few minutes of emulated time).
-The emulator lets the reset happen, but mutes UART output until the next input
-and prints one warning line, so the terminal is not flooded with repeated
-prompts.  Typing anything resumes the shell immediately.
+Because no Cell/AV hardware is attached, some syscon services may eventually
+time out while waiting on board events.  The previous periodic reset/hang at
+roughly 150M–273M instructions was root-caused to an IRQ return-link bug (see
+`HANDOFF.md`) and no longer reproduces; long runs now reach 400M+ instructions
+without a reset.  A real reset path is not modelled yet.
 
 The interactive shell works and external scripts can drive it.  The NVS
 secure-store master key at offset 0x130 is also emulated (it matches the
 published SC2TB/TB2SC keys), although the full `scopen` handshake has not been
-validated yet.  Remaining work is tracked in `TODO.md`: the exact 2 ms tick
-cadence still exposes an IRQ/line-editor timing bug (default `--tick-scale 8`
-avoids it), the NVS log-structured store is bypassed with a flat image, and the
-front-panel devices are not wired up yet.
+validated yet.  Remaining work is tracked in `TODO.md`: the NVS log-structured
+store is bypassed with a flat image, the Cell/AV power events are not modelled,
+and the front-panel devices are not wired up yet.
 
 ## Layout
 

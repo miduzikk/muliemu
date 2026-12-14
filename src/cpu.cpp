@@ -251,9 +251,12 @@ void Cpu::report_bad_pc(uint32_t pc) {
 void Cpu::step() {
   if (irq_line_ && !(cpsr_ & FLAG_I)) {
     ++stats_.irqs;
-    uint32_t next = r_[15] + (thumb() ? 2u : 4u);
-    // IRQ return link: address of the next instruction plus 4.
-    exception(0x18, next + 4, MODE_IRQ);
+    // The IRQ is sampled before the instruction at cur_pc_ executes, so it
+    // must be resumed there.  The firmware's IRQ entry does `sub lr, lr, #4`
+    // (ARM and Thumb alike) before saving LR, therefore the link we hand over
+    // has to be cur_pc_ + 4.  Using "next + 4" skips one instruction (one
+    // halfword in Thumb) on every IRQ and eventually corrupts task stacks.
+    exception(0x18, r_[15] + 4, MODE_IRQ);
     return;
   }
 
@@ -486,7 +489,7 @@ void Cpu::arm_mul(uint32_t op) {
       break;
     }
     case 1: {  // MLA
-      uint32_t result = a * b + reg(rd_hi);
+      uint32_t result = a * b + reg(rd_lo);
       write_reg(rd_hi, result);
       if (S) set_nz(result);
       break;
@@ -712,7 +715,10 @@ void Cpu::arm_ldm_stm(uint32_t op) {
         r_[i] = value;
       }
     }
-    if (W) write_reg(rn, new_base);
+    // With LDM, if the base register is in the register list, the loaded value
+    // takes precedence over writeback (ARM ARM).  Writing the base back would
+    // clobber a value that was just loaded from the list.
+    if (W && !(list & (1u << rn))) write_reg(rn, new_base);
     if (has_pc) {
       if (S) {
         uint32_t saved = spsr_[bank_index(cpsr_ & 0x1F)];
@@ -943,9 +949,9 @@ void Cpu::thumb_alu(uint16_t op) {
       result = a & b;
       set_nz(result);
       break;
-    case 0x9:  // NEG
-      result = 0 - a;
-      set_nzcv_sub(0, a, result, true);
+    case 0x9:  // NEG (Rd = 0 - Rs)
+      result = 0 - b;
+      set_nzcv_sub(0, b, result, true);
       r_[rd] = result;
       break;
     case 0xA:  // CMP

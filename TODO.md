@@ -40,19 +40,20 @@ Status legend: `[x]` done, `[~]` in progress, `[ ]` pending.
       bypassing the firmware's log-structured store for now.
 - [x] Post the NVS completion event directly from the controller (the IRQ 22
       route still exposes a timing bug).
-- [ ] Fix the IRQ/line-editor timing bug so the shell is reliable at the exact
-      2 ms tick period (`--tick-scale 1`).  Default is scale 8 as a workaround.
+- [x] Fix the IRQ/line-editor timing bug so the shell is reliable at the exact
+      2 ms tick period (`--tick-scale 1`).  Root cause was the IRQ return link
+      and a missing halfword-SRAM store; see `HANDOFF.md`.
 - [ ] Build a valid full NVS image (SCEISYS1 header, r1/r2 config blobs,
       record checksums) so SSM does not depend on erased/zero data.
 - [ ] Model the full NVS log-structured store (record mapping/log replay)
       instead of the flat-image HLE path.
 - [ ] Model the power/clock board events that set eventflag 3 during bring-up
       (SB/CELL attention, power-good, VRM, XDR, etc.).
-- [x] Diagnose the periodic "duplicate prompt" issue: a syscon service/watchdog
-      requests a full reset when the Cell/AV side is absent; output is now
-      muted until the next input so it no longer spams prompts.
-- [ ] Remove the periodic reset by modelling the monitored Cell/AV watchdog
-      traffic (or make that reset opt-in for standalone shell use).
+- [x] Diagnose the periodic reset/hang: it was an IRQ return-link bug plus a
+      dropped halfword store to SRAM, not a watchdog.  Fixed; long runs no
+      longer reset.
+- [ ] Model the Cell/AV watchdog / power events so services that wait on the
+      board do not time out at all.
 - [ ] Flash command set for FIRMUD, with a real backing store.
 
 ## Boot / RTOS

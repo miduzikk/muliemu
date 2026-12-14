@@ -485,6 +485,12 @@ void Bus::write8(uint32_t addr, uint8_t value) {
 }
 
 void Bus::write16(uint32_t addr, uint16_t value) {
+  if (addr >= kSramBase && addr + 1 < kSramBase + kSramSize) {
+    uint32_t i = addr - kSramBase;
+    sram_[i] = static_cast<uint8_t>(value);
+    sram_[i + 1] = static_cast<uint8_t>(value >> 8);
+    return;
+  }
   if (addr >= kFlashBase && addr + 1 < kFlashBase + kFlashSize) {
     uint32_t i = addr - kFlashBase;
     flash_[i] = static_cast<uint8_t>(value);
