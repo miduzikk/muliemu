@@ -335,6 +335,14 @@ uint32_t Bus::mmio_read(uint32_t addr, uint32_t& value) {
   }
   auto it = mmio_.find(addr);
   value = (it == mmio_.end()) ? 0 : it->second;
+  // Front-panel switch inputs are active-low and pulled up on the board.  The
+  // GPIO DATA registers are also written with 0 by the firmware, which would
+  // read back as "pressed forever" and drive UISW into a phantom long-long
+  // power press (SSM: "Do nothing. (PowerOff State)" / "(Fatal)").  Model the
+  // idle (released) level of the power/eject switch pins.
+  if (addr == 0x03101040u) value |= 0x000000C0u;  // power + eject
+  else if (addr == 0x031010B0u) value |= 0x00000010u;
+  else if (addr == 0x03101050u) value |= 0x00000001u;
   log();
   return 1;
 }

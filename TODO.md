@@ -82,13 +82,16 @@ Status legend: `[x]` done, `[~]` in progress, `[ ]` pending.
       `powerstate` verified; `--unlock-shell` allows authenticated commands to
       be exercised.  `bringup`/`powersw` still do not advance SSM because it is
       parked in an early hardware wait.
+- [x] CXR factory packet protocol (console mode 2) via `--cxr`; verified
+      `VER` and `REV SB` frames with `ps3_syscon_uart_script.py ... CXR`.
+- [ ] Full CXR command coverage (EEP GET/SET, R/W windows, AUTH1/AUTH2).
 
 ## Front panel / virtual PS3
 
 - [ ] LED1/LED2 state hooks and optional GUI.
 - [ ] Buzzer hook using the simulator's 2048 Hz envelope as a reference.
 - [ ] Fan duty/fantbl policy and thermal-zone hooks.
-- [ ] UISW power/eject switch injection.
+- [ ] UISW power/eject switch injection (idle/released level is now modelled).
 - [ ] Drive POWERSEQ so the emulated syscon can attempt a full virtual PS3
       power-on and report boot-step progress (BCD markers / 0x80 running).
 

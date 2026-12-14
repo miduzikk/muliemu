@@ -98,6 +98,9 @@ void usage(const char* argv0) {
                "  --dump-tcb          dump task control blocks and stacks\n"
                "  --tick-scale N      slow the RTOS tick timer by a factor of N\n"
                "  --unlock-shell      dev bypass: allow authenticated shell commands\n"
+               "  --console-mode N    force console mode 0 (CXRF shell) or 2 (CXR packet)\n"
+               "  --cxr               alias for --console-mode 2\n"
+               "  --cxrf              alias for --console-mode 0\n"
                "  --dump-mem ADDR:LEN dump emulator memory at exit (hex)\n",
                argv0);
 }
@@ -119,6 +122,7 @@ int main(int argc, char** argv) {
   bool no_stdin = false;
   bool dump_tcb = false;
   bool unlock_shell = false;
+  int console_mode = -1;
   std::string dump_mem;
   uint32_t tick_scale = 8;
   uint64_t trace_start = 0;
@@ -155,6 +159,11 @@ int main(int argc, char** argv) {
     else if (arg == "--no-stdin") no_stdin = true;
     else if (arg == "--dump-tcb") dump_tcb = true;
     else if (arg == "--unlock-shell") unlock_shell = true;
+    else if (arg == "--console-mode")
+      console_mode = static_cast<int>(
+          std::strtol(need("--console-mode").c_str(), nullptr, 0));
+    else if (arg == "--cxr") console_mode = 2;
+    else if (arg == "--cxrf") console_mode = 0;
     else if (arg == "--dump-mem") dump_mem = need("--dump-mem");
     else if (arg == "--tick-scale")
       tick_scale = static_cast<uint32_t>(
@@ -205,6 +214,24 @@ int main(int argc, char** argv) {
   muliemu::Bus bus;
   bus.load_rom(rom);
   bus.load_eeprom(eeprom);
+
+  // The firmware latches the console front end once during SSM startup:
+  //   mode 0 = interactive shell (CXRF), mode 1 = hardware debug strap,
+  //   mode 2 = packet protocol (CXR, selected by a non-zero NVS 0x3961).
+  // Debug modes force line index 7 (57600 8N1); the baud rate is not modelled.
+  if (console_mode >= 0) {
+    if (console_mode == 1) {
+      bus.eeprom()[0x3961] = 0x00;
+      bus.write32(0x03101080, bus.read32(0x03101080) | 0x2);
+    } else if (console_mode == 2) {
+      bus.eeprom()[0x3961] = 0x02;
+      bus.write32(0x03101080, bus.read32(0x03101080) & ~0x2u);
+    } else {
+      bus.eeprom()[0x3961] = 0x00;
+      bus.write32(0x03101080, bus.read32(0x03101080) & ~0x2u);
+    }
+  }
+
   bus.set_tick_scale(tick_scale);
   bus.trace_unknown = mmio_trace;
   bus.trace_mmio = mmio_all;

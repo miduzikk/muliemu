@@ -82,6 +82,18 @@ work, the shell survives 50+ s of repeated commands, and `--tick-scale 1`
 - `--tick-scale 1`: `version`/`revision` and a 10-iteration stress all pass.
 - `bestat get -> (PowerOff State)`, `powerstate` prints the power table
   (use `--unlock-shell` for gated commands).
+- CXR packet mode works via `--cxr` (console mode 2): raw frames
+  `C:<cs>:<cmd>\r\n` get `R:<cs>:OK <status> [data]` / `E:<cs>:...` replies.
+  Verified `VER -> R:..:OK 00000000` and `REV SB -> R:..:OK 00000000 0B8E`.
+  In mode 2 SSM skips `system_bringup_create_tasks`, so no power/thermal
+  services exist and the `PowerOff State`/`Fatal` path cannot trigger.
+- The phantom `Do nothing. (PowerOff State)` / `(Fatal)` in mode 0 was UISW
+  misreading the front-panel switch GPIOs: the firmware writes 0 to the DATA
+  registers at `0x3101040`/`0x31010B0`, and with no board the active-low
+  input bits read back as "pressed forever", eventually producing a long-long
+  power press (`0x12010140`). The emulator now models those switch inputs as
+  pulled up/released in `Bus::mmio_read`; a 450M-instruction idle run stays
+  silent.
 
 ## What still works / what is still missing
 

@@ -46,6 +46,8 @@ Useful options:
 | `--pty-link PATH` | create a stable symlink to the PTY |
 | `--tick-scale N` | RTOS tick period multiplier (default 8) |
 | `--unlock-shell` | development bypass: allow authenticated shell commands |
+| `--console-mode N` | force console mode 0 (CXRF) or 2 (CXR packet) |
+| `--cxr` / `--cxrf` | aliases for `--console-mode 2` / `--console-mode 0` |
 | `--script PATH` | preload bytes into the UART RX FIFO |
 | `--no-stdin` | batch mode, no terminal input |
 
@@ -59,12 +61,29 @@ validated, so for development use `--unlock-shell` to make the whole command
 table reachable.
 
 For host scripts and tools, `--pty` exposes the emulated UART as a regular
-raw pseudo-terminal:
+raw pseudo-terminal.
+
+**CXRF** (interactive shell, console mode 0, the default):
 
 ```sh
 ./build/muliemu --pty --pty-link /tmp/muliemu-uart &
 python3 /path/to/ps3_syscon_uart_script.py /tmp/muliemu-uart CXRF
 ```
+
+**CXR** (factory packet protocol, console mode 2).  The firmware latches its
+front end during SSM startup, so the mode must be selected when the emulator
+starts:
+
+```sh
+./build/muliemu --cxr --pty-link /tmp/muliemu-uart &
+python3 /path/to/ps3_syscon_uart_script.py /tmp/muliemu-uart CXR
+```
+
+CXR uses a different command set: `VER`, `REV SB`, `AUTH1`/`AUTH2`,
+`EEP GET`/`EEP SET`, `R8`/`R16`/`R32`, etc.  The CXRF names such as `version`
+and `revision` do not exist there.  Mode 2 is a bare debug monitor: SSM skips
+`system_bringup_create_tasks`, so no power/thermal/fan services run and it
+cannot spontaneously move to a `(PowerOff State)`/`(Fatal)` path.
 
 A real session against the reference firmware:
 
@@ -136,7 +155,9 @@ secure-store master key at offset 0x130 is also emulated (it matches the
 published SC2TB/TB2SC keys), although the full `scopen` handshake has not been
 validated yet.  Remaining work is tracked in `TODO.md`: the NVS log-structured
 store is bypassed with a flat image, the Cell/AV power events are not modelled,
-and the front-panel devices are not wired up yet.
+and the front-panel devices are not fully wired up yet (the power/eject
+switch inputs are modelled at their idle/released level, which removes the
+spurious `(PowerOff State)`/`(Fatal)` transitions).
 
 ## Layout
 
