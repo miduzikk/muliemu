@@ -17,6 +17,7 @@ add_executable(muliemu
 target_include_directories(muliemu PRIVATE src)
 
 if (MSVC)
+  target_compile_definitions(muliemu PRIVATE _CRT_SECURE_NO_WARNINGS)
   target_compile_options(muliemu PRIVATE /W3)
 else()
   target_compile_options(muliemu PRIVATE -Wall -Wextra -Wno-unused-parameter)

@@ -23,7 +23,12 @@ inline int32_t sign_extend(uint32_t value, unsigned bits) {
 }
 
 inline int popcount16(uint32_t value) {
-  return __builtin_popcount(value & 0xFFFF);
+  // Portable 16-bit population count (MSVC has no __builtin_popcount).
+  value &= 0xFFFFu;
+  value = value - ((value >> 1) & 0x5555u);
+  value = (value & 0x3333u) + ((value >> 2) & 0x3333u);
+  value = (value + (value >> 4)) & 0x0F0Fu;
+  return static_cast<int>((value * 0x0101u) >> 8);
 }
 
 // SVC immediates 0xF0-0xF3 are an application-level supervisor hook whose
