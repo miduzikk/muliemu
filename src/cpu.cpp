@@ -280,6 +280,12 @@ void Cpu::step() {
   }
 
   static bool hle_enabled = std::getenv("MULIEMU_NO_HLE") == nullptr;
+  // Observe the front-panel buzzer API (buzzer_ring, 0x114A8) without changing
+  // its behaviour.  The actual PWM enable is captured from MMIO by the Bus.
+  if (hle_enabled && thumb() && fetch_pc == 0x000114A8u) {
+    bus_.ring_buzzer(static_cast<int>(r_[0]), static_cast<int>(r_[1]),
+                     static_cast<int>(r_[2]));
+  }
   // High-level emulation of the NVS logical read/write entry points.  The
   // firmware normally resolves these through a log-structured store layered
   // on the serial EEPROM; for the emulator a flat logical NVS image is both

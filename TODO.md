@@ -93,8 +93,8 @@ Status legend: `[x]` done, `[~]` in progress, `[ ]` pending.
 
 ## Front panel / virtual PS3
 
-- [ ] LED1/LED2 state hooks and optional GUI.
-- [ ] Buzzer hook using the simulator's 2048 Hz envelope as a reference.
+- [x] LED1/LED2 requested-mode logging and LED output-pin logging.
+- [x] Buzzer hook using the simulator's 2048 Hz envelope (host audio + log).
 - [ ] Fan duty/fantbl policy and thermal-zone hooks.
 - [ ] UISW power/eject switch injection (idle/released level is now modelled).
 - [ ] Drive POWERSEQ so the emulated syscon can attempt a full virtual PS3

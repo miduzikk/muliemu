@@ -104,6 +104,63 @@ class Uart {
 };
 
 // ---------------------------------------------------------------------------
+// Front panel (power/eject switches, LEDs and piezo buzzer).  The firmware
+// drives the LEDs through a GPIO output bit and sounds the buzzer through a
+// small PWM block; the requested LED modes live in the UI state block.  This
+// class collects those events so the frontend can log them and play the tone.
+// ---------------------------------------------------------------------------
+class FrontPanel {
+ public:
+  int led1_mode = 0;
+  int led2_mode = 1;
+  bool led_out = false;       // physical LED output pin (LED blink)
+  bool buzzer_on = false;
+  uint32_t buzzer_period = 0;
+  uint32_t buzzer_freq = 0;
+  int last_ring_count = 1;
+
+  std::function<void(int, int, bool, bool)> on_change;
+  std::function<void(int, int, int)> on_buzzer_ring;
+
+  void set_led_mode(int which, int value) {
+    if (value == 0xFF) return;  // API sentinel: leave unchanged
+    if (which == 1) {
+      if (led1_mode == value) return;
+      led1_mode = value;
+    } else if (which == 2) {
+      if (led2_mode == value) return;
+      led2_mode = value;
+    } else {
+      return;
+    }
+    notify();
+  }
+
+  void set_led_out(bool on) {
+    if (led_out == on) return;
+    led_out = on;
+    notify();
+  }
+
+  void ring_buzzer(int mode, int period, int count) {
+    if (count > 0) last_ring_count = count;
+    if (on_buzzer_ring) on_buzzer_ring(mode, period, count);
+  }
+
+  void set_buzzer_hw(bool on, uint32_t period, uint32_t freq) {
+    buzzer_period = period;
+    buzzer_freq = freq;
+    if (buzzer_on == on) return;
+    buzzer_on = on;
+    notify();
+  }
+
+  void notify() {
+    if (on_change) on_change(led1_mode, led2_mode, led_out, buzzer_on);
+  }
+};
+
+// ---------------------------------------------------------------------------
 // The Bus.  It exposes byte-addressable memory and routes the peripheral
 // windows to the small device models above.  Everything else in the MMIO
 // space is a generic 32-bit register file so that read-modify-write bit
@@ -125,12 +182,14 @@ class Bus {
   void write16(uint32_t addr, uint16_t value);
   void write32(uint32_t addr, uint32_t value);
 
-  void tick(uint64_t cycles) { systick_.tick(cycles, irq_); }
+  void tick(uint64_t cycles) { systick_.tick(cycles, irq_); panel_tick(cycles); }
+  void ring_buzzer(int mode, int period, int count);
   void set_tick_scale(uint32_t scale) { systick_.set_scale(scale); }
   IrqController& irq() { return irq_; }
   bool irq_pending() const { return irq_.irq_pending(); }
 
   Uart& uart() { return uart_; }
+  FrontPanel& panel() { return panel_; }
 
   // Diagnostics.
   bool trace_mmio = false;
@@ -169,10 +228,13 @@ class Bus {
   IrqController irq_;
   Systick systick_;
   Uart uart_;
+  FrontPanel panel_;
+  uint64_t buzzer_off_cycles_ = 0;
 
   std::unordered_map<uint32_t, uint32_t> mmio_;
   std::vector<uint8_t> fifo_bytes_;
 
+  void panel_tick(uint64_t cycles);
   void eeprom_controller_start();
   uint32_t mmio_read(uint32_t addr, uint32_t& value);
   bool mmio_write(uint32_t addr, uint32_t value);

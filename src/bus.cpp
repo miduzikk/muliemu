@@ -231,6 +231,23 @@ void Bus::load_eeprom(const std::vector<uint8_t>& data) {
               eeprom_.begin());
 }
 
+void Bus::ring_buzzer(int mode, int period, int count) {
+  if (mode == 0 || count <= 0 || count > 0x20) return;
+  panel_.ring_buzzer(mode, period, count);
+  panel_.set_buzzer_hw(true, panel_.buzzer_period, panel_.buzzer_freq);
+  buzzer_off_cycles_ = static_cast<uint64_t>(count) * 1150000ULL;
+}
+
+void Bus::panel_tick(uint64_t cycles) {
+  if (!panel_.buzzer_on || buzzer_off_cycles_ == 0) return;
+  if (buzzer_off_cycles_ > cycles) {
+    buzzer_off_cycles_ -= cycles;
+  } else {
+    buzzer_off_cycles_ = 0;
+    panel_.set_buzzer_hw(false, panel_.buzzer_period, panel_.buzzer_freq);
+  }
+}
+
 void Bus::eeprom_controller_start() {
   constexpr uint32_t kFifo = 0x03003100;
   constexpr uint32_t kLen = 0x03003008;
@@ -363,6 +380,24 @@ bool Bus::mmio_write(uint32_t addr, uint32_t value) {
     return true;
   }
   mmio_[addr] = value;
+  // Front-panel PWM/LED block (device window at 0x3007100).
+  if (addr == 0x03007124u) {
+    panel_.buzzer_period = value;
+  } else if (addr == 0x03007128u) {
+    panel_.buzzer_freq = value;
+  } else if (addr == 0x03007120u) {
+    bool on = (value & 0x0Cu) != 0;
+    panel_.set_buzzer_hw(on, panel_.buzzer_period, panel_.buzzer_freq);
+    if (on) {
+      // The real PWM block is one-shot; model ~90 ms per requested beep.
+      int count = panel_.last_ring_count > 0 ? panel_.last_ring_count : 1;
+      buzzer_off_cycles_ = static_cast<uint64_t>(count) * 1150000ULL;
+    } else {
+      buzzer_off_cycles_ = 0;
+    }
+  } else if (addr == 0x03007130u) {
+    panel_.set_led_out((value & 0x04u) != 0);
+  }
   return true;
 }
 
@@ -455,6 +490,8 @@ uint32_t Bus::read32(uint32_t addr) {
 void Bus::write8(uint32_t addr, uint8_t value) {
   if (addr >= kSramBase && addr < kSramBase + kSramSize) {
     sram_[addr - kSramBase] = value;
+    if (addr == 0x02000C73u) panel_.set_led_mode(1, value);
+    else if (addr == 0x02000C74u) panel_.set_led_mode(2, value);
     return;
   }
   if (addr >= kFlashBase && addr < kFlashBase + kFlashSize) {

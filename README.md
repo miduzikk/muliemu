@@ -41,6 +41,7 @@ Useful options:
 | `--mmio-trace` | log unmapped MMIO accesses |
 | `--mmio-all` | log every MMIO access |
 | `--dump-tcb` | dump NORTi task control blocks and blocked stacks |
+| `--no-buzzer` | disable host audio for the front-panel piezo buzzer |
 | `--term` | raw interactive UART terminal on stdin |
 | `--pty` | expose the UART as a pseudo-terminal |
 | `--pty-link PATH` | create a stable symlink to the PTY |
@@ -56,6 +57,14 @@ The NVS EEPROM is persistent: on first run the emulator creates
 writes it back on exit and every 20M instructions.  `--eeprom PATH` selects a
 different image; a forced `--cxr`/`--cxrf` console mode is not written back to
 the file.
+
+The front panel is partially modelled.  Requested LED modes
+(`0x2000C73/74`), the LED output pin (`0x3007130` bit 2) and the piezo buzzer
+PWM block (`0x3007120..28`) are logged to stderr as `[panel] ...` / `[buzzer]
+...` lines.  Each `buzzer_ring` call (`0x114A8`) is also played on the host as
+a ~2048 Hz PS3-style tone; `--no-buzzer` disables only the audio, not the log.
+Note that v1.0.0_k1's own LED hardware hooks are empty stubs, so the firmware
+records LED modes but rarely drives the physical LED pin.
 
 The UART is wired to stdout/stdin and the firmware's `[mullion]$` shell is
 reachable.  `--term` puts the local stdin into raw mode so the firmware's own
@@ -139,6 +148,8 @@ usable.
   `ps3_syscon_uart_script.py` (CXRF mode) have been verified with
   `version`/`revision`.
 * `--dump-tcb` shows the kernel state, task states and wait factors.
+* Front-panel LED modes / output pin and buzzer ring/enable are logged, and the
+  buzzer tone is played on the host (PipeWire/PulseAudio/ALSA).
 
 ## Current bring-up status
 

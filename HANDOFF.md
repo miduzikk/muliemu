@@ -99,6 +99,23 @@ work, the shell survives 50+ s of repeated commands, and `--tick-scale 1`
   pulled up/released in `Bus::mmio_read`; a 450M-instruction idle run stays
   silent.
 
+## Front panel (LED / buzzer)
+
+- `Cpu::step` observes `buzzer_ring` (`0x114A8`) and forwards the args to
+  `Bus::ring_buzzer`.  The real hardware path is the small PWM block at
+  `0x3007120..28` (device window `0x3007100`, device 2), which the Bus watches;
+  the LED output is bit 2 of `0x3007130`, and requested LED modes are the bytes
+  at `0x2000C73/0x2000C74`.
+- `[panel] LED1=.. LED2=.. led_out=.. buzzer=..` and
+  `[buzzer] ring mode=.. period=.. count=.. (2048 Hz)` are printed to stderr.
+- `main.cpp` synthesises the ~2048 Hz piezo tone (0.095 s beep, 0.085 s gap,
+  soft envelope) and pipes a WAV to `pw-play`, `paplay` or `aplay` in a
+  detached thread.  `--no-buzzer` disables audio only.
+- The PWM enable is treated as one-shot: `Bus::panel_tick` auto-clears it after
+  ~90 ms per requested beep, so the log shows ON then OFF.
+- v1.0.0_k1's UILED hardware-driver hooks are stubs, so LED mode writes and the
+  pin toggles are logged but the firmware itself rarely animates the LEDs.
+
 ## What still works / what is still missing
 
 Works: ARM7TDMI ARM+Thumb interpreter, banked registers, exceptions, LDM/STM,
@@ -121,7 +138,8 @@ Missing / next steps:
    watchdog does not time out.  This is the remaining ~600M-instruction
    `(PowerOff State) (Fatal)` transition in mode 0; mode 2 avoids it because
    SSM is not created.
-4. Wire up the front panel (UISW power/eject, LEDs, buzzer, fan/thermal).
+4. Complete the front panel: real LED animation (v1.0.0_k1 hooks are stubs),
+   host-side power/eject injection, buzzer PWM fidelity, fan/thermal.
 5. Consider implementing `LDM^`/`STM^` without PC (user-bank transfer) and
    completing the exception-return edge cases; they are not hit by the current
    boot path but are the remaining ARMv4T gaps.

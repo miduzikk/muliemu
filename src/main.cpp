@@ -9,7 +9,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cmath>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <fcntl.h>
@@ -79,6 +81,78 @@ std::vector<uint8_t> default_eeprom() {
   return data;
 }
 
+
+// Play the front-panel piezo tone on the host.  The COK-001 buzzer is a clean
+// ~2048 Hz tone with a soft envelope; we try PipeWire/PulseAudio/ALSA players
+// and fall back silently if none is available.  Called from a detached thread
+// so the emulator never blocks on audio.
+void play_buzzer_tone(int count) {
+  if (count < 1) count = 1;
+  if (count > 32) count = 32;
+  std::thread([count]() {
+    constexpr int sr = 44100;
+    constexpr double pi = 3.14159265358979323846;
+    constexpr double freq = 2048.0;
+    constexpr double dur = 0.095;
+    constexpr double gap = 0.085;
+    const int n = static_cast<int>(sr * dur);
+    const int g = static_cast<int>(sr * gap);
+    const int fade_in = static_cast<int>(sr * 0.004);
+    const int fade_out = static_cast<int>(sr * 0.025);
+    std::vector<int16_t> pcm;
+    pcm.reserve(static_cast<size_t>(n + g) * count);
+    for (int b = 0; b < count; ++b) {
+      for (int i = 0; i < n; ++i) {
+        double env = 1.0;
+        if (i < fade_in) env = static_cast<double>(i) / (fade_in ? fade_in : 1);
+        else if (i >= n - fade_out)
+          env = static_cast<double>(n - i) / (fade_out ? fade_out : 1);
+        double t = static_cast<double>(i) / sr;
+        double sig = std::sin(2 * pi * freq * t) +
+                     0.12 * std::sin(4 * pi * freq * t);
+        double v = sig * env * 11000.0;
+        if (v > 32767) v = 32767;
+        if (v < -32768) v = -32768;
+        pcm.push_back(static_cast<int16_t>(v));
+      }
+      if (b + 1 < count)
+        for (int i = 0; i < g; ++i) pcm.push_back(0);
+    }
+    uint32_t data_bytes = static_cast<uint32_t>(pcm.size() * 2);
+    uint32_t riff_size = 36 + data_bytes;
+    uint32_t byte_rate = sr * 2;
+    unsigned char h[44] = {};
+    std::memcpy(h, "RIFF", 4);
+    h[4] = riff_size; h[5] = riff_size >> 8; h[6] = riff_size >> 16;
+    h[7] = riff_size >> 24;
+    std::memcpy(h + 8, "WAVEfmt ", 8);
+    h[16] = 16; h[20] = 1; h[22] = 1;
+    h[24] = static_cast<unsigned char>(sr);
+    h[25] = static_cast<unsigned char>(sr >> 8);
+    h[26] = static_cast<unsigned char>(sr >> 16);
+    h[27] = static_cast<unsigned char>(sr >> 24);
+    h[28] = static_cast<unsigned char>(byte_rate);
+    h[29] = static_cast<unsigned char>(byte_rate >> 8);
+    h[30] = static_cast<unsigned char>(byte_rate >> 16);
+    h[31] = static_cast<unsigned char>(byte_rate >> 24);
+    h[32] = 2; h[34] = 16;
+    std::memcpy(h + 36, "data", 4);
+    h[40] = static_cast<unsigned char>(data_bytes);
+    h[41] = static_cast<unsigned char>(data_bytes >> 8);
+    h[42] = static_cast<unsigned char>(data_bytes >> 16);
+    h[43] = static_cast<unsigned char>(data_bytes >> 24);
+    const char* players[] = {"pw-play - 2>/dev/null", "paplay 2>/dev/null",
+                             "aplay -q - 2>/dev/null"};
+    for (const char* cmd : players) {
+      std::FILE* p = ::popen(cmd, "w");
+      if (!p) continue;
+      std::fwrite(h, 1, sizeof(h), p);
+      std::fwrite(pcm.data(), 2, pcm.size(), p);
+      if (::pclose(p) == 0) break;
+    }
+  }).detach();
+}
+
 void usage(const char* argv0) {
   std::fprintf(stderr,
                "usage: %s [options]\n"
@@ -96,6 +170,7 @@ void usage(const char* argv0) {
                "  --pty               expose the UART as a pseudo-terminal\n"
                "  --pty-link PATH     additionally symlink the PTY to PATH\n"
                "  --dump-tcb          dump task control blocks and stacks\n"
+               "  --no-buzzer         disable host audio for the piezo buzzer\n"
                "  --tick-scale N      slow the RTOS tick timer by a factor of N\n"
                "  --unlock-shell      dev bypass: allow authenticated shell/CXR commands\n"
                "  --console-mode N    force console mode 0 (CXRF shell) or 2 (CXR packet)\n"
@@ -122,6 +197,7 @@ int main(int argc, char** argv) {
   bool no_stdin = false;
   bool dump_tcb = false;
   bool unlock_shell = false;
+  bool no_buzzer = false;
   int console_mode = -1;
   std::string dump_mem;
   uint32_t tick_scale = 8;
@@ -158,6 +234,7 @@ int main(int argc, char** argv) {
     } else if (arg == "--term") raw_terminal = true;
     else if (arg == "--no-stdin") no_stdin = true;
     else if (arg == "--dump-tcb") dump_tcb = true;
+    else if (arg == "--no-buzzer") no_buzzer = true;
     else if (arg == "--unlock-shell") unlock_shell = true;
     else if (arg == "--console-mode")
       console_mode = static_cast<int>(
@@ -232,6 +309,21 @@ int main(int argc, char** argv) {
         for (int i = 0; i < 4; ++i) rom[site + i] = auth_bypass[i];
       }
     }
+    // For dev convenience also turn every condition-mismatch stub into a
+    // branch to the dispatch-success path (0x1C582): invalid mode, auth,
+    // BootEnable, BE power and OS-boot conditions are then not enforced.
+    struct CondBypass { uint32_t at; uint8_t lo, hi; };
+    static const CondBypass bypasses[] = {
+        {0x1C4F6, 0x44, 0xE0}, {0x1C524, 0x2D, 0xE0},
+        {0x1C546, 0x1C, 0xE0}, {0x1C55E, 0x10, 0xE0},
+        {0x1C576, 0x04, 0xE0},
+    };
+    for (const auto& b : bypasses) {
+      if (b.at + 2 <= rom.size()) {
+        rom[b.at] = b.lo;
+        rom[b.at + 1] = b.hi;
+      }
+    }
   }
 
   muliemu::Bus bus;
@@ -274,6 +366,18 @@ int main(int argc, char** argv) {
   bus.trace_unknown = mmio_trace;
   bus.trace_mmio = mmio_all;
   bus.trace_stream = stderr;
+
+  bus.panel().on_change = [](int led1, int led2, bool led_out, bool buzzer) {
+    std::fprintf(stderr, "\n[panel] LED1=%d LED2=%d led_out=%s buzzer=%s\n",
+                 led1, led2, led_out ? "ON" : "OFF",
+                 buzzer ? "ON" : "OFF");
+  };
+  bus.panel().on_buzzer_ring = [no_buzzer](int mode, int period, int count) {
+    std::fprintf(stderr,
+                 "\n[buzzer] ring mode=%d period=%d count=%d (2048 Hz)\n",
+                 mode, period, count);
+    if (!no_buzzer) play_buzzer_tone(count);
+  };
 
   std::setvbuf(stdout, nullptr, _IONBF, 0);
 
