@@ -83,8 +83,8 @@ void usage(const char* argv0) {
   std::fprintf(stderr,
                "usage: %s [options]\n"
                "  --rom PATH          firmware image (default COK-001_v1.0.0_k1.bin)\n"
-               "  --eeprom PATH       NVS/EEPROM image (default: built-in minimal)\n"
-               "  --save-eeprom PATH  write EEPROM back on exit\n"
+               "  --eeprom PATH       NVS/EEPROM image (default: ./eeprom.bin, auto-created)\n"
+               "  --save-eeprom PATH  write EEPROM to this file instead of the input path\n"
                "  --max-instructions N\n"
                "  --trace             instruction trace to stderr\n"
                "  --trace-start N --trace-end N\n"
@@ -97,7 +97,7 @@ void usage(const char* argv0) {
                "  --pty-link PATH     additionally symlink the PTY to PATH\n"
                "  --dump-tcb          dump task control blocks and stacks\n"
                "  --tick-scale N      slow the RTOS tick timer by a factor of N\n"
-               "  --unlock-shell      dev bypass: allow authenticated shell commands\n"
+               "  --unlock-shell      dev bypass: allow authenticated shell/CXR commands\n"
                "  --console-mode N    force console mode 0 (CXRF shell) or 2 (CXR packet)\n"
                "  --cxr               alias for --console-mode 2\n"
                "  --cxrf              alias for --console-mode 0\n"
@@ -186,16 +186,25 @@ int main(int argc, char** argv) {
     return 1;
   }
 
+  // The NVS EEPROM is a real, persistent file.  If the user did not pass
+  // --eeprom, use (and create on first run) "eeprom.bin" in the working
+  // directory, then load/save it automatically.
+  const std::string eeprom_file = eeprom_path.empty() ? "eeprom.bin" : eeprom_path;
   std::vector<uint8_t> eeprom;
-  if (!eeprom_path.empty()) {
-    if (!read_file(eeprom_path, eeprom)) {
+  bool eeprom_created = false;
+  if (!read_file(eeprom_file, eeprom)) {
+    if (!eeprom_path.empty()) {
       std::fprintf(stderr, "muliemu: cannot read EEPROM '%s': %s\n",
-                   eeprom_path.c_str(), std::strerror(errno));
+                   eeprom_file.c_str(), std::strerror(errno));
       return 1;
     }
-  } else {
     eeprom = default_eeprom();
+    eeprom_created = true;
   }
+  if (eeprom.size() < 0x10000) eeprom.resize(0x10000, 0xFF);
+  // Preserve the stored console-mode byte: a forced --cxr/--cxrf must not be
+  // written back to the EEPROM image.
+  const uint8_t eeprom_mode_byte = eeprom[0x3961];
 
   if (unlock_shell) {
     // Development bypass: rewrite the access word of every shell command so
@@ -207,6 +216,20 @@ int main(int argc, char** argv) {
         rom[off + 1] = 0xFF;
         rom[off + 2] = 0xFF;
         rom[off + 3] = 0xFF;
+      }
+    }
+    // Also bypass the CXR packet dispatcher's authentication condition checks
+    // (the two `bl console_is_authed` sites at 0x1C50E and 0x1C51C).  Patch
+    // each with `movs r0,#1; nop` so commands whose condition mask requires an
+    // authenticated session (EEP GET/SET, R/W, REV SB, ...) are reachable
+    // without implementing AUTH1/AUTH2.  Do NOT patch console_is_authed
+    // globally: that would also un-gate firmware log output and corrupt the
+    // packet stream.
+    static const uint8_t auth_bypass[] = {0x01, 0x20, 0x00, 0xBF};
+    const uint32_t sites[] = {0x1C50E, 0x1C51C};
+    for (uint32_t site : sites) {
+      if (site + 4 <= rom.size()) {
+        for (int i = 0; i < 4; ++i) rom[site + i] = auth_bypass[i];
       }
     }
   }
@@ -231,6 +254,21 @@ int main(int argc, char** argv) {
       bus.write32(0x03101080, bus.read32(0x03101080) & ~0x2u);
     }
   }
+
+  const std::string persist_eeprom =
+      save_eeprom_path.empty() ? eeprom_file : save_eeprom_path;
+  auto write_eeprom_file = [&](const std::string& path) {
+    if (path.empty()) return;
+    uint8_t forced_mode = bus.eeprom()[0x3961];
+    bus.eeprom()[0x3961] = eeprom_mode_byte;
+    std::FILE* f = std::fopen(path.c_str(), "wb");
+    if (f) {
+      std::fwrite(bus.eeprom().data(), 1, bus.eeprom().size(), f);
+      std::fclose(f);
+    }
+    bus.eeprom()[0x3961] = forced_mode;
+  };
+  if (eeprom_created) write_eeprom_file(persist_eeprom);
 
   bus.set_tick_scale(tick_scale);
   bus.trace_unknown = mmio_trace;
@@ -331,8 +369,10 @@ int main(int argc, char** argv) {
 
   std::fprintf(stderr,
                "muliemu: loaded %zu bytes of firmware from %s\n"
-               "muliemu: EEPROM %zu bytes, console mode byte 0x3961=%02X\n",
-               rom.size(), rom_path.c_str(), eeprom.size(), eeprom[0x3961]);
+               "muliemu: EEPROM %zu bytes %s %s, stored 0x3961=%02X\n",
+               rom.size(), rom_path.c_str(), eeprom.size(),
+               eeprom_created ? "created" : "loaded", persist_eeprom.c_str(),
+               eeprom_mode_byte);
 
   struct termios saved_termios;
   bool termios_active = false;
@@ -353,11 +393,20 @@ int main(int argc, char** argv) {
   bool no_irq = std::getenv("MULIEMU_NOIRQ") != nullptr;
   uint8_t stdin_buf[256];
   uint64_t poll_counter = 0;
+  uint64_t last_eeprom_save = 0;
 
   while (!g_stop) {
     cpu.set_irq_line(!no_irq && bus.irq_pending());
     cpu.step();
     bus.tick(1);
+
+    // Persist the NVS periodically so a crash or force-quit does not lose
+    // writes (the firmware writes via both the flat HLE and the serial
+    // controller, so a dirty flag would need to cover several paths).
+    if (cpu.icount() - last_eeprom_save >= 20000000) {
+      last_eeprom_save = cpu.icount();
+      write_eeprom_file(persist_eeprom);
+    }
 
     if ((poll_counter++ & 0xFF) == 0) {
       struct pollfd fds[2];
@@ -464,13 +513,7 @@ int main(int argc, char** argv) {
   if (!pty_link.empty()) ::unlink(pty_link.c_str());
   if (pty_master >= 0) ::close(pty_master);
 
-  if (!save_eeprom_path.empty()) {
-    std::FILE* f = std::fopen(save_eeprom_path.c_str(), "wb");
-    if (f) {
-      std::fwrite(bus.eeprom().data(), 1, bus.eeprom().size(), f);
-      std::fclose(f);
-    }
-  }
+  write_eeprom_file(persist_eeprom);
 
   return 0;
 }

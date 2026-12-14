@@ -87,6 +87,10 @@ work, the shell survives 50+ s of repeated commands, and `--tick-scale 1`
   Verified `VER -> R:..:OK 00000000` and `REV SB -> R:..:OK 00000000 0B8E`.
   In mode 2 SSM skips `system_bringup_create_tasks`, so no power/thermal
   services exist and the `PowerOff State`/`Fatal` path cannot trigger.
+- The NVS EEPROM is persistent now: default file `./eeprom.bin` (created on
+  first run, loaded later, saved on exit and every 20M instructions).  A forced
+  console mode is not written back.  CXR `EEP GET`/`EEP SET` work with
+  `--unlock-shell`; e.g. `EEP SET 3A00 01 AA` persists to the file.
 - The phantom `Do nothing. (PowerOff State)` / `(Fatal)` in mode 0 was UISW
   misreading the front-panel switch GPIOs: the firmware writes 0 to the DATA
   registers at `0x3101040`/`0x31010B0`, and with no board the active-low
@@ -108,17 +112,23 @@ Missing / next steps:
 
 1. Model a real logical NVS image (SCEISYS1 header, r1/r2 blobs, checksums) so
    `nvs_config_load` succeeds instead of relying on erased `0xFF` data. The
-   SVC `0xF0-0xF3` table lives in the r1 blob at `0x200F068`; with invalid NVS
-   those pointers are garbage.
+   SVC `0xF0-0xF3` table lives in the r1 blob at `0x200F068`; it is currently
+   HLE'd in `Cpu` (0xF0/0xF1 pass the NVS address through, 0xF1 copies it from
+   r5 because the EEP GET handler keeps it there across `log_printf`).
 2. Model the full log-structured NVS store instead of the flat-image HLE.
 3. Model the Cell/AV/power board events (sb/CELL attention, power-good, VRM,
    XDR) so SSM can advance past its early hardware wait and the thermal/service
-   watchdog does not time out.
+   watchdog does not time out.  This is the remaining ~600M-instruction
+   `(PowerOff State) (Fatal)` transition in mode 0; mode 2 avoids it because
+   SSM is not created.
 4. Wire up the front panel (UISW power/eject, LEDs, buzzer, fan/thermal).
 5. Consider implementing `LDM^`/`STM^` without PC (user-bank transfer) and
    completing the exception-return edge cases; they are not hit by the current
    boot path but are the remaining ARMv4T gaps.
 6. Re-run `scripts/smoke.sh` and `scripts/ptytest.py` after every change.
+   CXR regression: `--cxr --unlock-shell` then `VER`, `EEP GET 3961 01`,
+   `EEP SET 3A00 01 AA`, `EEP GET 3A00 01` (reply `R:..:OK 00000000 AA`,
+   persisted in `eeprom.bin`).
 
 ## Known-good guest values
 

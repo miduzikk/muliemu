@@ -33,8 +33,8 @@ Useful options:
 | Option | Meaning |
 | --- | --- |
 | `--rom PATH` | firmware image (default: `COK-001_v1.0.0_k1.bin`) |
-| `--eeprom PATH` | NVS/EEPROM image (default: built-in minimal image) |
-| `--save-eeprom PATH` | persist EEPROM on exit |
+| `--eeprom PATH` | NVS/EEPROM image (default: `./eeprom.bin`, auto-created) |
+| `--save-eeprom PATH` | persist to this file instead of the input path |
 | `--max-instructions N` | stop after N instructions |
 | `--trace` | instruction trace to stderr |
 | `--trace-start N --trace-end N` | trace window |
@@ -45,11 +45,17 @@ Useful options:
 | `--pty` | expose the UART as a pseudo-terminal |
 | `--pty-link PATH` | create a stable symlink to the PTY |
 | `--tick-scale N` | RTOS tick period multiplier (default 8) |
-| `--unlock-shell` | development bypass: allow authenticated shell commands |
+| `--unlock-shell` | bypass shell access and CXR authentication conditions |
 | `--console-mode N` | force console mode 0 (CXRF) or 2 (CXR packet) |
 | `--cxr` / `--cxrf` | aliases for `--console-mode 2` / `--console-mode 0` |
 | `--script PATH` | preload bytes into the UART RX FIFO |
 | `--no-stdin` | batch mode, no terminal input |
+
+The NVS EEPROM is persistent: on first run the emulator creates
+`./eeprom.bin` from its minimal built-in image, loads it on later runs, and
+writes it back on exit and every 20M instructions.  `--eeprom PATH` selects a
+different image; a forced `--cxr`/`--cxrf` console mode is not written back to
+the file.
 
 The UART is wired to stdout/stdin and the firmware's `[mullion]$` shell is
 reachable.  `--term` puts the local stdin into raw mode so the firmware's own
@@ -81,7 +87,9 @@ python3 /path/to/ps3_syscon_uart_script.py /tmp/muliemu-uart CXR
 
 CXR uses a different command set: `VER`, `REV SB`, `AUTH1`/`AUTH2`,
 `EEP GET`/`EEP SET`, `R8`/`R16`/`R32`, etc.  The CXRF names such as `version`
-and `revision` do not exist there.  Mode 2 is a bare debug monitor: SSM skips
+and `revision` do not exist there.  `EEP GET`/`EEP SET` and `REV SB` require an
+authenticated session; `--unlock-shell` bypasses that condition, e.g.
+`EEP GET 3961 01` / `EEP SET 3A00 01 AA`.  Mode 2 is a bare debug monitor: SSM skips
 `system_bringup_create_tasks`, so no power/thermal/fan services run and it
 cannot spontaneously move to a `(PowerOff State)`/`(Fatal)` path.
 
@@ -140,20 +148,25 @@ the firmware's physical command streams (`0x03`, `0xA8`, `0xA9`, `0x01`,
 flat EEPROM image.  This bypasses the firmware's log-structured store layer and
 lets the shell use the same NVS offsets the old simulator documented.
 
-`--unlock-shell` rewrites the access word of every shell command at load time
-so authenticated commands can be exercised without implementing `scopen`.  This
-is a development aid, not a faithful security model.
+`--unlock-shell` rewrites the shell command access words and patches the CXR
+packet dispatcher's authentication condition checks, so authenticated commands
+can be exercised without implementing `scopen` / `AUTH1`/`AUTH2`.  This is a
+development aid, not a faithful security model.
 
-Because no Cell/AV hardware is attached, some syscon services may eventually
-time out while waiting on board events.  The previous periodic reset/hang at
-roughly 150M–273M instructions was root-caused to an IRQ return-link bug (see
-`HANDOFF.md`) and no longer reproduces; long runs now reach 400M+ instructions
-without a reset.  A real reset path is not modelled yet.
+Because no Cell/AV hardware is attached, some syscon services still time out
+while waiting on board events.  The earlier reset/hang at roughly 150M–273M
+instructions was an IRQ return-link bug (fixed; see `HANDOFF.md`), and the
+spurious power-button event was an unmodelled GPIO input (also fixed).  What
+remains in console mode 0 is the real Cell/AV watchdog: after roughly 600M
+instructions SSM transitions to `(PowerOff State) (Fatal)`.  It is not a CPU or
+shell bug.  Use `--cxr` (console mode 2) for long-running sessions because mode
+2 does not create SSM or any power/thermal service.
 
 The interactive shell works and external scripts can drive it.  The NVS
-secure-store master key at offset 0x130 is also emulated (it matches the
-published SC2TB/TB2SC keys), although the full `scopen` handshake has not been
-validated yet.  Remaining work is tracked in `TODO.md`: the NVS log-structured
+secure-store master key at offset 0x130 is not yet emulated (it is read through
+the hardware doorbell path in `nvs_read_secure`), so the full `scopen` and
+`AUTH1`/`AUTH2` handshakes are not validated; use `--unlock-shell` for
+authenticated commands.  Remaining work is tracked in `TODO.md`: the NVS log-structured
 store is bypassed with a flat image, the Cell/AV power events are not modelled,
 and the front-panel devices are not fully wired up yet (the power/eject
 switch inputs are modelled at their idle/released level, which removes the

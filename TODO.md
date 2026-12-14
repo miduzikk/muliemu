@@ -49,11 +49,14 @@ Status legend: `[x]` done, `[~]` in progress, `[ ]` pending.
       instead of the flat-image HLE path.
 - [ ] Model the power/clock board events that set eventflag 3 during bring-up
       (SB/CELL attention, power-good, VRM, XDR, etc.).
+- [x] Persist the NVS EEPROM to `eeprom.bin` (auto-create, load, periodic and
+      exit save; forced console mode is not persisted).
 - [x] Diagnose the periodic reset/hang: it was an IRQ return-link bug plus a
       dropped halfword store to SRAM, not a watchdog.  Fixed; long runs no
       longer reset.
 - [ ] Model the Cell/AV watchdog / power events so services that wait on the
-      board do not time out at all.
+      board do not time out at all.  Mode 0 still reaches
+      `(PowerOff State) (Fatal)` after ~600M instructions; mode 2 avoids it.
 - [ ] Flash command set for FIRMUD, with a real backing store.
 
 ## Boot / RTOS
@@ -84,7 +87,9 @@ Status legend: `[x]` done, `[~]` in progress, `[ ]` pending.
       parked in an early hardware wait.
 - [x] CXR factory packet protocol (console mode 2) via `--cxr`; verified
       `VER` and `REV SB` frames with `ps3_syscon_uart_script.py ... CXR`.
-- [ ] Full CXR command coverage (EEP GET/SET, R/W windows, AUTH1/AUTH2).
+- [x] CXR EEP GET/SET over the flat NVS (with `--unlock-shell` for the auth
+      condition); values persist to `eeprom.bin`.
+- [ ] Full CXR command coverage (R/W windows, AUTH1/AUTH2).
 
 ## Front panel / virtual PS3
 

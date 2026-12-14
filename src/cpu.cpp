@@ -27,6 +27,15 @@ inline int popcount16(uint32_t value) {
   return __builtin_popcount(value & 0xFFFF);
 }
 
+// SVC immediates 0xF0-0xF3 are an application-level supervisor hook whose
+// target pointers live in the NVS r1 configuration blob.  With a flat/absent
+// NVS image those pointers are not valid, so emulate the hook as a successful
+// no-op (the EEP GET/SET handlers use it only around the NVS access).
+inline bool svc_hle_enabled() {
+  static bool enabled = std::getenv("MULIEMU_NO_HLE") == nullptr;
+  return enabled;
+}
+
 }  // namespace
 
 Cpu::Cpu(Bus& bus) : bus_(bus) { reset(); }
@@ -275,8 +284,8 @@ void Cpu::step() {
   // firmware normally resolves these through a log-structured store layered
   // on the serial EEPROM; for the emulator a flat logical NVS image is both
   // faithful enough and far faster.  nvs_read/write are at 0x2B240/0x2B26C.
-  if (hle_enabled && stats_.instructions < 20000000 &&
-      thumb() && (fetch_pc == 0x0002B240u || fetch_pc == 0x0002B26Cu)) {
+  if (hle_enabled && thumb() &&
+      (fetch_pc == 0x0002B240u || fetch_pc == 0x0002B26Cu)) {
     uint32_t addr = r_[0];
     uint32_t buf = r_[1];
     uint32_t len = r_[2];
@@ -773,6 +782,15 @@ void Cpu::arm_bx(uint32_t op) {
 }
 
 void Cpu::arm_swi(uint32_t op) {
+  uint8_t imm = static_cast<uint8_t>(op & 0xFF);
+  if (svc_hle_enabled() && imm >= 0xF0 && imm <= 0xF3) {
+    // SVC 0xF0/0xF1 bracket an NVS write/read.  The real target is a
+    // per-console NVS trampoline; with a flat logical NVS the useful behaviour
+    // is to pass the address through.  SET has it in r0 already (preserve),
+    // GET keeps it in r5 because log_printf clobbered r0, so copy it back.
+    if (imm == 0xF1) r_[0] = r_[5];
+    return;
+  }
   ++stats_.swis;
   exception(0x8, cur_pc_ + 4, MODE_SVC);
 }
@@ -1180,6 +1198,11 @@ void Cpu::thumb_ldm_stm(uint16_t op) {
 
 void Cpu::thumb_cond_branch(uint16_t op) {
   if ((op & 0xFF00) == 0xDF00) {
+    uint8_t imm = static_cast<uint8_t>(op & 0xFF);
+    if (svc_hle_enabled() && imm >= 0xF0 && imm <= 0xF3) {
+      if (imm == 0xF1) r_[0] = r_[5];
+      return;
+    }
     ++stats_.swis;
     exception(0x8, cur_pc_ + 2, MODE_SVC);
     return;
