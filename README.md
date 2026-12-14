@@ -11,6 +11,38 @@ readable interpreter rather than a QEMU fork: every ARM7TDMI instruction,
 banked register, exception and peripheral is under our control, which matters
 for a chip this deeply tied to board power sequencing.
 
+> **Firmware is not included.**  You must supply your own dump from hardware
+> you legally own.  See [Legal](#legal) and `NOTICE`.
+
+**Status at a glance**
+
+| Area | State |
+| --- | --- |
+| ARM7TDMI core | ARM + Thumb, exceptions, banked registers, LDM/STM/SWP |
+| Reference firmware | `COK-001 v1.0.0_k1` boots to the interactive shell |
+| Console | CXRF shell + CXR factory packet protocol |
+| Kernel | NORTi/µITRON scheduler, tasks, timeout queue, cyclic handlers |
+| Storage | Persistent `eeprom.bin`, CXR `EEP GET/SET`, flat NVS HLE |
+| Time | RTC `getrtc` from host local time; 2 ms RTOS tick |
+| Front panel | LED modes/output and buzzer logged; piezo tone played on host |
+| Platforms | Linux (PTY/terminal/audio), Windows `.exe` (MSVC/MinGW/Zig) |
+| Newer firmware | `v1.5.1_k2` / `COK-002 v1.1.3_k1` boot the kernel, shell not yet |
+
+## Quick start
+
+```sh
+git clone https://github.com/miduzikk/muliemu
+cd muliemu
+
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+
+# supply your own firmware dump, e.g. COK-001_v1.0.0_k1.bin
+./build/muliemu /path/to/COK-001_v1.0.0_k1.bin --term
+```
+
+A persistent `eeprom.bin` is created in the working directory on first run.
+
 ## Build
 
 ```sh
@@ -18,14 +50,17 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ```
 
-Requires a C++17 compiler and CMake.  No external dependencies.
+Requires a C++17 compiler and CMake.  No external dependencies for the native
+build.  Windows cross-builds can use MinGW-w64 or Zig (see
+[Windows build](#windows-build)).
 
 ## Run
 
-Put the firmware next to the binary (or pass `--rom`):
+Put the firmware next to the binary (or pass `--rom` / a positional path):
 
 ```sh
 ./build/muliemu --rom ../COK-001_v1.0.0_k1.bin
+./build/muliemu ../COK-001_v1.0.0_k1.bin --term
 ```
 
 Useful options:
@@ -249,5 +284,6 @@ The project is MIT-licensed (`LICENSE`).
 * `CXR713120-201GB_mullionPinout.html`
 * `mullionSimulator.py` (UART-level behaviour reference, e.g. buzzer/fan)
 
-The firmware and reverse-engineering notes are not part of this emulator; they
-live in the parent directory.
+The firmware and those reverse-engineering notes are **not** part of this
+repository.  Keep your own local copies outside the tree; `*.bin` and EEPROM
+images are gitignored.
