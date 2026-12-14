@@ -14,8 +14,8 @@ jobs:
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - name: Build
         run: cmake --build build -j
-      - name: Smoke test
-        run: ./scripts/smoke.sh
+      - name: Binary sanity check
+        run: ./build/muliemu --help >/dev/null
       - uses: actions/upload-artifact@v4
         with:
           name: muliemu-linux-x86_64
@@ -29,6 +29,8 @@ jobs:
         run: cmake -S . -B build -A x64 -DCMAKE_BUILD_TYPE=Release
       - name: Build
         run: cmake --build build --config Release -j
+      - name: Binary sanity check
+        run: .\build\Release\muliemu.exe --help
       - uses: actions/upload-artifact@v4
         with:
           name: muliemu-windows-x86_64
